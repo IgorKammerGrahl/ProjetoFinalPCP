@@ -1,0 +1,6 @@
+build/
+compile_commands.json
+frames/
+*.ppm
+__pycache__/
+.cache/
