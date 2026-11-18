@@ -73,12 +73,20 @@ bool any_burning(const Grid& g) {
 }
 
 void write_ppm(const Grid& g, const std::string& path) {
-    static constexpr std::array<std::array<std::uint8_t, 3>, 4> kPalette{{
-        {101, 67, 33},  // EMPTY: marrom (solo)
-        {34, 139, 34},  // TREE: verde
-        {255, 140, 0},  // BURNING: laranja
-        {60, 60, 60},   // BURNT: cinza escuro
+    // Indexada pelo valor do estado (ver cell.hpp). Valores que não são
+    // estados válidos saem em magenta: um bug ficaria visível no frame.
+    static constexpr std::array<std::uint8_t, 3> kInvalid{255, 0, 255};
+    static constexpr std::array<std::array<std::uint8_t, 3>, 8> kPalette{{
+        {101, 67, 33},  // 0 EMPTY: marrom (solo)
+        {34, 139, 34},  // 1 TREE: verde
+        {255, 140, 0},  // 2 BURNING: laranja
+        kInvalid,
+        {60, 60, 60},   // 4 BURNT: cinza escuro
+        kInvalid,
+        kInvalid,
+        kInvalid,
     }};
+    static_assert(EMPTY == 0 && TREE == 1 && BURNING == 2 && BURNT == 4);
 
     std::ofstream out(path, std::ios::binary);
     if (!out) throw std::runtime_error("não foi possível criar " + path);
@@ -88,7 +96,7 @@ void write_ppm(const Grid& g, const std::string& path) {
     for (int y = 0; y < g.height; ++y) {
         const std::uint8_t* row = g.data() + g.index(0, y);
         for (int x = 0; x < g.width; ++x) {
-            const auto& rgb = kPalette[row[x] & 3u];
+            const auto& rgb = kPalette[row[x] & 7u];
             std::copy(rgb.begin(), rgb.end(), line.begin() + static_cast<std::ptrdiff_t>(x) * 3);
         }
         out.write(reinterpret_cast<const char*>(line.data()),

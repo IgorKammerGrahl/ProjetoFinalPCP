@@ -48,6 +48,7 @@ void validate(const Config& c) {
     if (c.steps < 0) fail("--steps deve ser >= 0");
     if (c.reps < 1) fail("--reps deve ser >= 1");
     if (c.frames_every < 0) fail("--frames-every deve ser >= 0");
+    if (c.chunk < 0) fail("--chunk deve ser >= 0 (0 = padrão do schedule)");
 }
 
 }  // namespace
@@ -74,6 +75,9 @@ Config parse_args(int argc, char** argv) {
         else if (opt == "--update") cfg.update = parse_enum(opt, value(), kUpdateNames);
         else if (opt == "--rng") cfg.rng = parse_enum(opt, value(), kRngNames);
         else if (opt == "--count") cfg.count = parse_enum(opt, value(), kCountNames);
+        else if (opt == "--counter") cfg.counter = parse_enum(opt, value(), kCounterNames);
+        else if (opt == "--schedule") cfg.schedule = parse_enum(opt, value(), kScheduleNames);
+        else if (opt == "--chunk") cfg.chunk = parse_number<int>(opt, value());
         else if (opt == "--reps") cfg.reps = parse_number<int>(opt, value());
         else if (opt == "--no-warmup") cfg.warmup = false;
         else if (opt == "--frames-every") cfg.frames_every = parse_number<int>(opt, value());
@@ -98,10 +102,14 @@ Modelo
 Execução
   --steps N               número fixo de gerações (padrão 500)
   --until-extinct         roda até o fogo apagar (ignora --steps)
-  --impl serial           implementação
+  --impl serial|omp       implementação (padrão omp; threads via OMP_NUM_THREADS)
   --update double         double buffering
   --rng hash              RNG baseado em contador: hash(seed, geração, célula)
   --count ignitions|trees o que o contador conta dentro do laço (padrão ignitions)
+  --counter reduction     sincronização do contador (só omp)
+  --schedule static|dynamic|guided
+                          distribuição das linhas entre threads (só omp; padrão static)
+  --chunk N               linhas por bloco; 0 = padrão do schedule (padrão 0)
 
 Medição e saída
   --reps N                repetições medidas (padrão 3), cada uma = 1 linha CSV

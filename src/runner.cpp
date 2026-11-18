@@ -6,6 +6,7 @@
 #include <string>
 #include <utility>
 
+#include "sim_omp.hpp"
 #include "sim_serial.hpp"
 
 namespace fire {
@@ -16,6 +17,8 @@ std::int64_t do_step(const Config& cfg, const Grid& src, Grid& dst, std::uint32_
     switch (cfg.impl) {
         case Impl::Serial:
             return serial_step(cfg, src, dst, gen);
+        case Impl::Omp:
+            return omp_step(cfg, src, dst, gen);
     }
     return 0;
 }
@@ -32,6 +35,8 @@ int thread_count(const Config& cfg) {
     switch (cfg.impl) {
         case Impl::Serial:
             return 1;
+        case Impl::Omp:
+            return omp_team_size();
     }
     return 1;
 }

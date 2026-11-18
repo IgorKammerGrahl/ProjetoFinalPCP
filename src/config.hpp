@@ -14,9 +14,15 @@ namespace fire {
 // o nome na saída seja sempre exatamente o que se passa na entrada.
 // ---------------------------------------------------------------------------
 
-enum class Impl { Serial };
+enum class Impl { Serial, Omp };
 enum class Update { Double };
 enum class RngKind { Hash };
+
+// Estratégia de sincronização do contador compartilhado (versão paralela).
+enum class CounterKind { Reduction };
+
+// Política de distribuição das linhas entre as threads (schedule do OpenMP).
+enum class Schedule { Static, Dynamic, Guided };
 
 // O que o contador conta, célula a célula, dentro do laço:
 //   Ignitions: árvores que pegaram fogo nesta geração (evento raro: só a frente do fogo)
@@ -28,9 +34,18 @@ enum class CountTarget { Ignitions, Trees };
 template <class E, std::size_t N>
 using NameTable = std::array<std::pair<std::string_view, E>, N>;
 
-inline constexpr NameTable<Impl, 1> kImplNames{{{"serial", Impl::Serial}}};
+inline constexpr NameTable<Impl, 2> kImplNames{{
+    {"serial", Impl::Serial},
+    {"omp", Impl::Omp},
+}};
 inline constexpr NameTable<Update, 1> kUpdateNames{{{"double", Update::Double}}};
 inline constexpr NameTable<RngKind, 1> kRngNames{{{"hash", RngKind::Hash}}};
+inline constexpr NameTable<CounterKind, 1> kCounterNames{{{"reduction", CounterKind::Reduction}}};
+inline constexpr NameTable<Schedule, 3> kScheduleNames{{
+    {"static", Schedule::Static},
+    {"dynamic", Schedule::Dynamic},
+    {"guided", Schedule::Guided},
+}};
 inline constexpr NameTable<CountTarget, 2> kCountNames{{
     {"ignitions", CountTarget::Ignitions},
     {"trees", CountTarget::Trees},
@@ -48,6 +63,8 @@ inline std::string_view to_string(Impl v) { return name_of(kImplNames, v); }
 inline std::string_view to_string(Update v) { return name_of(kUpdateNames, v); }
 inline std::string_view to_string(RngKind v) { return name_of(kRngNames, v); }
 inline std::string_view to_string(CountTarget v) { return name_of(kCountNames, v); }
+inline std::string_view to_string(CounterKind v) { return name_of(kCounterNames, v); }
+inline std::string_view to_string(Schedule v) { return name_of(kScheduleNames, v); }
 
 struct Config {
     // Modelo
@@ -63,10 +80,13 @@ struct Config {
     // Execução
     int steps = 500;             // gerações fixas: trabalho comparável entre execuções
     bool until_extinct = false;  // ignora `steps` e roda até não haver mais fogo
-    Impl impl = Impl::Serial;
+    Impl impl = Impl::Omp;
     Update update = Update::Double;
     RngKind rng = RngKind::Hash;
     CountTarget count = CountTarget::Ignitions;
+    CounterKind counter = CounterKind::Reduction;
+    Schedule schedule = Schedule::Static;
+    int chunk = 0;  // 0 = tamanho padrão da implementação para o schedule escolhido
 
     // Medição e saída
     int reps = 3;

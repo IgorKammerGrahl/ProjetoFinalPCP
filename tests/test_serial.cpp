@@ -29,6 +29,7 @@ int g_failures = 0;
 
 Config small_config(int w, int h, double density, double p_spread) {
     Config c;
+    c.impl = Impl::Serial;
     c.width = w;
     c.height = h;
     c.density = density;

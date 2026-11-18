@@ -10,11 +10,17 @@ namespace {
 template <CountTarget Target>
 std::int64_t sweep(const Config& cfg, const Grid& src, Grid& dst, std::uint32_t step) {
     const HashRng rng{cfg.seed, cfg.p_spread};
+    const std::uint8_t* const in = src.data();
+    std::uint8_t* const out = dst.data();
+    const std::size_t stride = src.stride();
+    const int width = src.width;
+    const int height = src.height;
     // Em serial o contador é uma variável local comum: não há com quem competir.
+    // Cada linha é contada num LocalCounter (incremento por célula, dentro do
+    // laço do kernel) e o total da linha é somado aqui.
     std::int64_t count = 0;
-    for (int y = 0; y < src.height; ++y) {
-        update_row<Target>(src.data(), dst.data(), src.stride(), src.width, y, step, rng,
-                           [&] { ++count; });
+    for (int y = 0; y < height; ++y) {
+        count += update_row<Target>(in, out, stride, width, y, step, rng, LocalCounter{}).n;
     }
     return count;
 }

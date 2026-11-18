@@ -6,12 +6,23 @@ namespace fire {
 
 // Estados de uma célula. Um byte por célula: a grade 4096x4096 ocupa 16 MiB,
 // o que importa para a discussão de cache (L3) e banda de memória.
+//
+// Os valores são escolhidos para que BURNING seja o ÚNICO estado com o bit 1
+// (valor 2) ligado. Assim "algum dos 4 vizinhos está queimando" vira
+// (a | b | c | d) & BURNING: três ORs e um teste, sem comparações e sem
+// desvios (ver any_burning abaixo e o comentário em kernel.hpp).
 enum Cell : std::uint8_t {
     EMPTY = 0,
     TREE = 1,
     BURNING = 2,
-    BURNT = 3,
+    BURNT = 4,
 };
+static_assert(((EMPTY | TREE | BURNT) & BURNING) == 0, "BURNING precisa de um bit exclusivo");
+
+[[nodiscard]] constexpr bool any_burning(std::uint8_t a, std::uint8_t b, std::uint8_t c,
+                                         std::uint8_t d) {
+    return ((a | b | c | d) & BURNING) != 0;
+}
 
 // Regra de transição do autômato: função PURA.
 //
@@ -31,8 +42,10 @@ enum Cell : std::uint8_t {
 // erro de previsão com density 0.6, ~15-20 ciclos perdidos a cada erro).
 // Aqui o único desvio é "árvore com vizinho queimando", que é raro (só a
 // frente do fogo) e por isso quase sempre previsto corretamente; o resto vira
-// uma seleção sem desvio (cmov). Medido no serial, 4096², density 0.6:
-// 3,7 ns/célula com o switch, 1,3 ns/célula nesta forma (2,8x mais rápido).
+// uma seleção sem desvio (cmov). Histórico medido no serial (4096²):
+//   switch por estado ............................. 3,7 ns/célula
+//   forma candidato/resto ......................... 1,3 ns/célula
+//   + bit exclusivo de BURNING e kernel noinline .. 0,6 ns/célula
 template <class Roll>
 [[nodiscard]] constexpr std::uint8_t transition(std::uint8_t self, bool burning_neighbor,
                                                 Roll&& roll) {

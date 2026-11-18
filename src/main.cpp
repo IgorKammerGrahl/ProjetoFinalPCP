@@ -33,17 +33,22 @@ std::string csv_field(std::string_view s) {
 }
 
 void print_header() {
-    std::cout << "impl,update,rng,count,width,height,density,p_spread,seed,steps,until_extinct,"
-                 "threads,omp_places,omp_proc_bind,rep,time_s,generations,initial_trees,"
-                 "initial_burning,final_trees,count_total,checksum\n";
+    std::cout << "impl,update,counter,count,schedule,chunk,rng,width,height,density,p_spread,"
+                 "seed,steps,until_extinct,threads,omp_places,omp_proc_bind,rep,time_s,"
+                 "generations,initial_trees,initial_burning,final_trees,count_total,checksum\n";
 }
 
-void print_row(const Config& cfg, int rep, const RunResult& r, const Census& initial,
-               const Census& final_census) {
-    std::cout << to_string(cfg.impl) << ',' << to_string(cfg.update) << ',' << to_string(cfg.rng)
-              << ',' << to_string(cfg.count) << ',' << cfg.width << ',' << cfg.height << ','
-              << cfg.density << ',' << cfg.p_spread << ',' << cfg.seed << ',' << cfg.steps << ','
-              << (cfg.until_extinct ? 1 : 0) << ',' << thread_count(cfg) << ','
+void print_row(const Config& cfg, int threads, int rep, const RunResult& r,
+               const Census& initial, const Census& final_census) {
+    // Colunas que não se aplicam à versão serial ficam vazias (NaN no pandas).
+    const bool par = cfg.impl == Impl::Omp;
+    std::cout << to_string(cfg.impl) << ',' << to_string(cfg.update) << ','
+              << (par ? to_string(cfg.counter) : "") << ',' << to_string(cfg.count) << ','
+              << (par ? to_string(cfg.schedule) : "") << ','
+              << (par ? std::to_string(cfg.chunk) : "") << ',' << to_string(cfg.rng) << ','
+              << cfg.width << ',' << cfg.height << ',' << cfg.density << ',' << cfg.p_spread
+              << ',' << cfg.seed << ',' << cfg.steps << ',' << (cfg.until_extinct ? 1 : 0) << ','
+              << threads << ','
               << csv_field(env_or_empty("OMP_PLACES")) << ','
               << csv_field(env_or_empty("OMP_PROC_BIND")) << ',' << rep << ',' << std::fixed
               << std::setprecision(6) << r.seconds << std::defaultfloat << ',' << r.generations
@@ -75,6 +80,7 @@ int main(int argc, char** argv) {
 
         if (cfg.frames_every > 0) std::filesystem::create_directories(cfg.frames_dir);
         if (cfg.csv_header) print_header();
+        const int threads = thread_count(cfg);
 
         // Aquecimento: aquece caches, TLB e a frequência da CPU (turbo).
         // O resultado é descartado.
@@ -82,7 +88,7 @@ int main(int argc, char** argv) {
 
         for (int rep = 0; rep < cfg.reps; ++rep) {
             const RunResult r = run_simulation(cfg, initial, rep == 0);
-            print_row(cfg, rep, r, initial_census, census(r.final_grid));
+            print_row(cfg, threads, rep, r, initial_census, census(r.final_grid));
         }
     } catch (const std::exception& e) {
         std::cerr << "erro: " << e.what() << '\n';

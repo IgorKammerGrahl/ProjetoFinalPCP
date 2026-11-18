@@ -29,11 +29,12 @@ target_include_directories(fire_core PUBLIC src)
 target_compile_options(fire_core PUBLIC -Wall -Wextra)
 
 # ---------------------------------------------------------------------------
-# fire_omp: tudo que usa OpenMP (medição com omp_get_wtime e, a partir da
-# etapa b, a simulação paralela).
+# fire_omp: tudo que usa OpenMP (a simulação paralela e a medição de tempo
+# com omp_get_wtime).
 # ---------------------------------------------------------------------------
 add_library(fire_omp STATIC
   src/runner.cpp
+  src/sim_omp.cpp
 )
 target_link_libraries(fire_omp PUBLIC fire_core OpenMP::OpenMP_CXX)
 
@@ -44,3 +45,7 @@ enable_testing()
 add_executable(test_serial tests/test_serial.cpp)
 target_link_libraries(test_serial PRIVATE fire_omp)
 add_test(NAME serial COMMAND test_serial)
+
+add_executable(test_parallel tests/test_parallel.cpp)
+target_link_libraries(test_parallel PRIVATE fire_omp)
+add_test(NAME parallel_equals_serial COMMAND test_parallel)
