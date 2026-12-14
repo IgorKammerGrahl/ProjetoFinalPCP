@@ -98,6 +98,20 @@ def environment() -> str:
     ]) + "\n"
 
 
+def require_performance(env: str) -> None:
+    if "perfil de energia: performance" not in env:
+        sys.exit("perfil de energia não é performance: rode `powerprofilesctl set performance`")
+
+
+def preheat(binary: Path) -> None:
+    """Carga descartada com 6 threads, para medir no regime sustentado da CPU."""
+    heat = next(c for c in configs(quick=False) if c[0] == "scaling" and c[1] == 6)
+    print(f"aquecendo a CPU por {PREHEAT_S} s...", file=sys.stderr)
+    start = time.monotonic()
+    while time.monotonic() - start < PREHEAT_S:
+        run(binary, heat[1], heat[2])
+
+
 def check_results(rows: list[dict[str, str]]) -> None:
     """Toda execução do mesmo problema tem que dar a mesma grade e o mesmo contador."""
     seen: dict[tuple[str, str], set[tuple[str, str]]] = {}
@@ -123,8 +137,8 @@ def main() -> int:
 
     env = environment()
     print(env, file=sys.stderr)
-    if not args.quick and "perfil de energia: performance" not in env:
-        sys.exit("perfil de energia não é performance: rode `powerprofilesctl set performance`")
+    if not args.quick:
+        require_performance(env)
 
     jobs = configs(args.quick) * args.reps
     random.Random(2026).shuffle(jobs)  # semente fixa: a mesma ordem pode ser repetida
@@ -133,11 +147,8 @@ def main() -> int:
     args.out.with_name(args.out.stem + "_env.txt").write_text(env)
     rows: list[dict[str, str]] = []
 
-    heat = next(c for c in configs(args.quick) if c[0] == "scaling" and c[1] == 6)
-    print(f"aquecendo a CPU por {PREHEAT_S} s...", file=sys.stderr)
-    start = time.monotonic()
-    while not args.quick and time.monotonic() - start < PREHEAT_S:
-        run(args.bin, heat[1], heat[2])
+    if not args.quick:
+        preheat(args.bin)
 
     start = time.monotonic()
     with args.out.open("w", newline="") as f:

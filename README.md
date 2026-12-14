@@ -131,6 +131,11 @@ frame de 4096² tem 50 MB. O script reduz frames grandes para no máximo
 Os GIFs da variante in-place usam `--update inplace --frames-every 1`, com
 `--impl serial` ou com 8 threads, e `--fps 4`.
 
+`results/slides/` tem versões curtas para apresentação (320×320, 11 a 13 s):
+serial correto, in-place serial e in-place com 8 threads. As três usam
+`--frames-every 3`, `--fps 20` e `--size 320`, então o fogo avança na mesma
+escala de tempo e elas podem ser comparadas lado a lado.
+
 ## Varredura de percolação
 
 ```sh
@@ -284,6 +289,7 @@ incrementos. Esquecendo a última linha, falham 504.
 powerprofilesctl set performance      # o script se recusa a medir em outro perfil
 python3 bench/benchmark.py            # ~15 min; grava results/benchmark.csv e benchmark_env.txt
 python3 analysis/plots.py benchmark   # results/plots/{sync,schedule,speedup}.png
+python3 bench/measure_clock.py        # ~4 min, precisa do perf; grava results/clock.csv
 ```
 
 **Método.** São 7 medições por configuração e vale a mediana. Cada medição é um
@@ -298,7 +304,9 @@ contador.
 `dynamic` com 6 threads caiu 3 de 7 vezes nessa fase fria e pareceu ter
 speedup de 4,8×; em regime sustentado, ele tem 3,0×. Por isso o script aplica
 60 s de carga antes da primeira medição. Algumas medições isoladas ainda saem
-mais rápidas, por uma causa que não identificamos; a mediana as absorve.
+mais rápidas, por uma causa que não identificamos; a mediana as absorve. São
+elas as barras de erro longas para cima nos gráficos de schedule e speedup, que
+vão do mínimo ao máximo das 7 medições.
 
 ### Custo da sincronização
 
@@ -319,9 +327,30 @@ mais rápidas, por uma causa que não identificamos; a mediana as absorve.
   contadores na memória.
 - **`reduction` e array com padding são equivalentes**: as faixas de medição se
   sobrepõem. Nos dois, cada thread soma no seu próprio contador.
-- **Sem desvio, o `reduction` fica 3,6× mais rápido.** A causa provável é a
-  previsão de desvios: ~15% das células não são árvores, espalhadas ao acaso, e
-  o `if (contado)` erra nelas.
+- **Sem desvio, o `reduction` fica 3,6× mais rápido**, por causa da previsão de
+  desvios. ~15% das células não são árvores, espalhadas ao acaso, e o
+  `if (contado)` não tem como acertar sempre. Medido com `perf stat`
+  ([`results/branch_misses.txt`](results/branch_misses.txt)):
+
+  | por célula | `reduction` | `reduction-branchless` |
+  |---|---|---|
+  | desvios executados | 4,1 | 3,1 |
+  | desvios previstos errado | **0,183** | **0,004** |
+  | instruções | 17,3 | 18,4 |
+  | ciclos | 8,0 | 2,8 |
+
+  A única diferença é um desvio a mais por célula, e ele erra em 18% delas. A
+  versão sem desvio executa *mais* instruções e mesmo assim gasta 2,8× menos
+  ciclos: são ~29 ciclos a mais por erro de previsão.
+
+  ```sh
+  for c in reduction reduction-branchless; do
+    OMP_NUM_THREADS=6 OMP_PLACES=cores OMP_PROC_BIND=close perf stat -r 5 \
+      -o results/branch_misses.txt --append \
+      -e cpu_core/cycles/u,cpu_core/instructions/u,cpu_core/branches/u,cpu_core/branch-misses/u \
+      build/firesim --size 2048 --steps 50 --count trees --counter $c --reps 20 --no-warmup
+  done
+  ```
 
 ### Schedule
 
@@ -335,7 +364,9 @@ Todas as curvas usam a mesma base, o tempo do serial (1,69 s).
 - **Com 8 threads, entram 2 E-cores e o `static` piora**: o speedup cai de 3,2×
   para 2,6×. Cada thread recebe 1/8 das linhas, e os P-cores terminam antes e
   esperam os E-cores na barreira. `dynamic` (3,2×) e `guided` (3,1×) dão menos
-  linhas aos núcleos lentos e evitam a queda.
+  linhas aos núcleos lentos e evitam a queda. A diferença está fora do ruído:
+  a medição mais rápida do `static` (544 ms) perde para a mais lenta do
+  `dynamic` (535 ms).
 - **Com 10 threads**, o `dynamic` chega a 3,5×, contra 3,0× do `static`.
 - **Com hyperthreading, o ganho é pequeno**: o melhor resultado, `guided` com 16
   threads, é 3,6×, contra 3,4× do próprio `guided` com 6.
@@ -355,11 +386,13 @@ temperatura:
 | 1 | 4,5 GHz | 1,0 | 1,0 |
 | 2 | 3,9 GHz | 1,7 | 1,7 |
 | 4 | 3,0 GHz | 2,7 | 2,6 |
-| 6 | 2,6 GHz | 3,5 | 3,2 |
+| 6 | 2,5 GHz | 3,4 | 3,2 |
 
-O máximo é `threads × clock / 4,5`. O clock foi medido à parte, com `static` em
-regime sustentado, lendo `scaling_cur_freq` a cada 50 ms. Descontada a queda do
-clock, o paralelismo aproveita 93% do possível com 6 threads.
+O clock vem de [`results/clock.csv`](results/clock.csv), gravado por
+`bench/measure_clock.py`: é a frequência efetiva, isto é, ciclos divididos por
+tempo de CPU segundo o `perf stat`, na mediana de 7 medições em regime
+sustentado. O speedup máximo é `threads × clock / 4,5`. Descontada a queda do
+clock, o paralelismo aproveita 95% do possível com 6 threads.
 
 ## Decisões de implementação
 
@@ -411,7 +444,7 @@ src/        cell.hpp (estados + regra), rng.hpp (hash), kernel.hpp (atualiza uma
 tests/      test_serial.cpp: regra, RNG, frente de fogo analítica, conservação, determinismo,
             viés direcional do in-place
             test_parallel.cpp: paralelo == serial (threads x schedules x contadores x grades)
-bench/      percolation_sweep.py, benchmark.py
+bench/      percolation_sweep.py, benchmark.py, measure_clock.py
 analysis/   plots.py
 scripts/    make_gif.py
 results/    CSVs, gráficos e GIFs versionados

@@ -1,0 +1,24 @@
+# started on Mon Dec 14 18:19:49 2026
+
+
+ Performance counter stats for 'build/firesim --size 2048 --steps 50 --count trees --counter reduction --reps 20 --no-warmup' (5 runs):
+
+       33587570688      cpu_core/cycles/u                                                       ( +-  0.23% )  (99.99%)
+       72456831059      cpu_core/instructions/u                                                 ( +-  0.00% )  (99.99%)
+       17243976405      cpu_core/branches/u                                                     ( +-  0.00% )  (99.99%)
+         768492527      cpu_core/branch-misses/u                                                ( +-  0.10% )  (99.99%)
+
+       2.657432208 +- 0.013686890 seconds time elapsed  ( +-  0.52% )
+
+# started on Mon Dec 14 18:20:03 2026
+
+
+ Performance counter stats for 'build/firesim --size 2048 --steps 50 --count trees --counter reduction-branchless --reps 20 --no-warmup' (5 runs):
+
+       11922914357      cpu_core/cycles/u                                                       ( +-  0.04% )
+       77283980121      cpu_core/instructions/u                                                 ( +-  0.00% )
+       13048325385      cpu_core/branches/u                                                     ( +-  0.00% )
+          16260782      cpu_core/branch-misses/u                                                ( +-  0.01% )
+
+       1.017345855 +- 0.001385620 seconds time elapsed  ( +-  0.14% )
+

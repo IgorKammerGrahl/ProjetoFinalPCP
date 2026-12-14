@@ -192,7 +192,7 @@ def plot_sync(df: pd.DataFrame, out: Path) -> Path:
 
 
 def speedups(df: pd.DataFrame) -> pd.DataFrame:
-    """Speedup (mediana e quartis) por schedule e threads.
+    """Speedup (mediana, mínimo e máximo) por schedule e threads.
 
     Todas as curvas usam a MESMA base, a mediana do serial. Dividir cada uma
     pelo próprio tempo com 1 thread esconderia o custo do schedule em si.
@@ -200,8 +200,8 @@ def speedups(df: pd.DataFrame) -> pd.DataFrame:
     df = df[df["bench"] == "scaling"]
     serial = df.loc[df["impl"] == "serial", "time_s"].median()
     time_s = df[df["impl"] == "omp"].groupby(["schedule", "threads"])["time_s"]
-    return pd.DataFrame({"med": serial / time_s.median(), "lo": serial / time_s.quantile(0.75),
-                         "hi": serial / time_s.quantile(0.25)})
+    return pd.DataFrame({"med": serial / time_s.median(), "lo": serial / time_s.max(),
+                         "hi": serial / time_s.min()})
 
 
 def thread_axis(ax: plt.Axes, threads: list[int]) -> None:
@@ -228,25 +228,31 @@ def draw_ideal(ax: plt.Axes, top: float) -> None:
 
 
 def draw_curve(ax: plt.Axes, s: pd.DataFrame, color: str, marker: str, label: str,
-               scale: pd.Series | float = 1.0) -> None:
-    ax.fill_between(s.index, s["lo"] * scale, s["hi"] * scale, color=color, alpha=0.18,
-                    linewidth=0)
-    ax.plot(s.index, s["med"] * scale, color=color, marker=marker, markersize=8,
-            markeredgecolor=SURFACE, markeredgewidth=1.5, label=label, zorder=3)
+               scale: pd.Series | float = 1.0, dx: float = 0.0) -> None:
+    """Mediana com barra de erro do mínimo ao máximo das repetições.
+
+    `dx` desloca a curva na horizontal para as barras de curvas diferentes não
+    ficarem umas sobre as outras.
+    """
+    med = s["med"] * scale
+    ax.errorbar(s.index + dx, med, yerr=[med - s["lo"] * scale, s["hi"] * scale - med],
+                color=color, marker=marker, markersize=8, markeredgecolor=SURFACE,
+                markeredgewidth=1.5, elinewidth=1.4, capsize=3.5, label=label, zorder=3)
 
 
 def plot_schedule(df: pd.DataFrame, out: Path) -> Path:
     sp = speedups(df)
     fig, ax = plt.subplots(figsize=(9, 5.4), constrained_layout=True)
     draw_ideal(ax, sp["hi"].max() * 1.2)
-    for schedule, color, marker in zip(("static", "dynamic", "guided"), SERIES, "osD"):
-        draw_curve(ax, sp.loc[schedule], color, marker, schedule)
+    for schedule, color, marker, dx in zip(("static", "dynamic", "guided"), SERIES, "osD",
+                                           (-0.14, 0, 0.14)):
+        draw_curve(ax, sp.loc[schedule], color, marker, schedule, dx=dx)
     thread_axis(ax, list(sp.loc["static"].index))
     ax.yaxis.set_major_formatter(FuncFormatter(decimal_comma))
     ax.set_ylabel("speedup sobre o serial")
     ax.set_title("Schedule por número de threads")
     ax.legend(loc="upper left", labelcolor=INK_2)
-    fig.suptitle(f"{describe(df[df['bench'] == 'scaling'])}, faixa = quartis; mesma base "
+    fig.suptitle(f"{describe(df[df['bench'] == 'scaling'])}, barras = mínimo e máximo; mesma base "
                  "(serial) para todas as curvas", x=0.01, ha="left", color=INK_2, fontsize=9.5)
     return save(fig, out)
 
@@ -282,8 +288,8 @@ def plot_speedup(df: pd.DataFrame, out: Path) -> Path:
                         ha="center", color=INK, fontsize=9)
     ax_s.legend(loc="lower right", bbox_to_anchor=(1, 0.08), labelcolor=INK_2)
     ax_e.legend(loc="lower left", bbox_to_anchor=(0, 0.06), labelcolor=INK_2)
-    fig.suptitle(f"{describe(df[df['bench'] == 'scaling'])}, faixa = quartis", x=0.01, ha="left",
-                 color=INK_2, fontsize=9.5)
+    fig.suptitle(f"{describe(df[df['bench'] == 'scaling'])}, barras = mínimo e máximo", x=0.01,
+                 ha="left", color=INK_2, fontsize=9.5)
     return save(fig, out)
 
 
