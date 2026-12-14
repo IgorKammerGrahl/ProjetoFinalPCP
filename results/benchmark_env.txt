@@ -1,0 +1,9 @@
+data: 2026-12-14 17:31
+cpu: 13th Gen Intel(R) Core(TM) i7-13620H (16 CPUs lógicas)
+kernel: Linux 7.3.8-1-cachyos
+compilador: c++ (GCC) 16.2.1 20261122
+perfil de energia: performance
+governor: powersave
+na tomada: sim
+OMP_PLACES: cores
+OMP_PROC_BIND: close

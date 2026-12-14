@@ -3,10 +3,8 @@
 
 Uso:
     python3 analysis/plots.py percolation   # results/percolation.csv -> results/plots/percolation.png
+    python3 analysis/plots.py benchmark     # results/benchmark.csv -> sync.png, schedule.png, speedup.png
     python3 analysis/plots.py all
-
-Os gráficos de desempenho (tempo, speedup, eficiência, contadores, schedules,
-RNGs) entram aqui na etapa (e).
 """
 from __future__ import annotations
 
@@ -50,6 +48,7 @@ def setup_style() -> None:
         "axes.titleweight": "bold",
         "axes.titlelocation": "left",
         "axes.grid": True,
+        "axes.axisbelow": True,
         "axes.spines.top": False,
         "axes.spines.right": False,
         "grid.color": GRID,
@@ -148,6 +147,147 @@ def plot_percolation(csv: Path, out: Path, default_density: float = 0.85,
     fig.suptitle(f"Transição de percolação — grade {size}×{size}, {seeds} sementes por ponto "
                  f"(linha = mediana, faixa = quartis)", x=0.01, ha="left", color=INK_2,
                  fontsize=9.5)
+    return save(fig, out)
+
+
+# ---------------------------------------------------------------------------
+# Desempenho (results/benchmark.csv, gravado por bench/benchmark.py)
+# ---------------------------------------------------------------------------
+COUNTER_LABELS = {
+    "critical": "critical", "lock": "lock", "atomic": "atomic",
+    "unpadded": "array sem\npadding", "padded": "array com\npadding",
+    "reduction": "reduction", "reduction-branchless": "reduction\nsem desvio",
+}
+
+
+def describe(df: pd.DataFrame) -> str:
+    r = df.iloc[0]
+    reps = df.groupby(["impl", "counter", "count", "schedule", "threads"], dropna=False).size()
+    return (f"grade {r['width']}×{r['height']}, {r['steps']} gerações, "
+            f"mediana de {reps.min()} medições")
+
+
+def plot_sync(df: pd.DataFrame, out: Path) -> Path:
+    """Tempo por estratégia de sincronização do contador, em escala log."""
+    df = df[df["bench"] == "sync"]
+    ms = df.groupby(["count", "counter"])["time_s"].median() * 1000
+    fig, axes = plt.subplots(1, 2, figsize=(13, 4.8), sharey=True, constrained_layout=True)
+    for ax, count, title in zip(axes, ("ignitions", "trees"), (
+            "Evento raro: ignições", "Evento frequente: árvores de pé")):
+        values = ms[count].reindex(COUNTER_LABELS)
+        bars = ax.bar(list(COUNTER_LABELS.values()), values, width=0.62, color=SERIES[0])
+        ax.bar_label(bars, [f"{v:.0f}" if v >= 10 else decimal_comma(round(v, 1))
+                            for v in values], padding=3, color=INK, fontsize=9.5)
+        ax.set_yscale("log")
+        ax.yaxis.set_major_formatter(FuncFormatter(decimal_comma))
+        ax.grid(axis="x", visible=False)
+        ax.tick_params(axis="x", labelsize=8.5)
+        ax.set_title(title)
+    axes[0].set_ylim(ms.min() / 2, ms.max() * 2)
+    axes[0].set_ylabel("tempo (ms, escala log)")
+    threads = df["threads"].iloc[0]
+    fig.suptitle(f"Custo da sincronização do contador — {describe(df)}, {threads} threads",
+                 x=0.01, ha="left", color=INK_2, fontsize=9.5)
+    return save(fig, out)
+
+
+def speedups(df: pd.DataFrame) -> pd.DataFrame:
+    """Speedup (mediana e quartis) por schedule e threads.
+
+    Todas as curvas usam a MESMA base, a mediana do serial. Dividir cada uma
+    pelo próprio tempo com 1 thread esconderia o custo do schedule em si.
+    """
+    df = df[df["bench"] == "scaling"]
+    serial = df.loc[df["impl"] == "serial", "time_s"].median()
+    time_s = df[df["impl"] == "omp"].groupby(["schedule", "threads"])["time_s"]
+    return pd.DataFrame({"med": serial / time_s.median(), "lo": serial / time_s.quantile(0.75),
+                         "hi": serial / time_s.quantile(0.25)})
+
+
+def thread_axis(ax: plt.Axes, threads: list[int]) -> None:
+    """Eixo X de threads, com as fronteiras da CPU híbrida (i7-13620H).
+
+    Com OMP_PLACES=cores e OMP_PROC_BIND=close, as threads 1 a 6 ocupam os
+    P-cores, 7 a 10 os E-cores, e a 11ª em diante volta aos P-cores (HT).
+    """
+    ax.set_xticks(threads)
+    ax.set_xlim(0.5, max(threads) + 0.5)
+    ax.set_xlabel("threads")
+    ax.grid(axis="x", visible=False)  # deixa visíveis só as fronteiras tracejadas
+    for x, text in ((6, "P-cores → E-cores"), (10, "início do hyperthreading")):
+        ax.axvline(x, color=INK_2, linestyle=(0, (5, 3)), linewidth=1, zorder=1)
+        ax.annotate(text, (x, 0), xycoords=("data", "axes fraction"), xytext=(4, 6),
+                    textcoords="offset points", color=INK_2, fontsize=8.5)
+
+
+def draw_ideal(ax: plt.Axes, top: float) -> None:
+    """Reta y = x, cortada no topo do gráfico para não achatar as curvas medidas."""
+    ax.plot([0, top], [0, top], color=INK_2, linewidth=1.2, linestyle=(0, (1, 2)),
+            label="ideal (y = x)", zorder=2)
+    ax.set_ylim(0, top)
+
+
+def draw_curve(ax: plt.Axes, s: pd.DataFrame, color: str, marker: str, label: str,
+               scale: pd.Series | float = 1.0) -> None:
+    ax.fill_between(s.index, s["lo"] * scale, s["hi"] * scale, color=color, alpha=0.18,
+                    linewidth=0)
+    ax.plot(s.index, s["med"] * scale, color=color, marker=marker, markersize=8,
+            markeredgecolor=SURFACE, markeredgewidth=1.5, label=label, zorder=3)
+
+
+def plot_schedule(df: pd.DataFrame, out: Path) -> Path:
+    sp = speedups(df)
+    fig, ax = plt.subplots(figsize=(9, 5.4), constrained_layout=True)
+    draw_ideal(ax, sp["hi"].max() * 1.2)
+    for schedule, color, marker in zip(("static", "dynamic", "guided"), SERIES, "osD"):
+        draw_curve(ax, sp.loc[schedule], color, marker, schedule)
+    thread_axis(ax, list(sp.loc["static"].index))
+    ax.yaxis.set_major_formatter(FuncFormatter(decimal_comma))
+    ax.set_ylabel("speedup sobre o serial")
+    ax.set_title("Schedule por número de threads")
+    ax.legend(loc="upper left", labelcolor=INK_2)
+    fig.suptitle(f"{describe(df[df['bench'] == 'scaling'])}, faixa = quartis; mesma base "
+                 "(serial) para todas as curvas", x=0.01, ha="left", color=INK_2, fontsize=9.5)
+    return save(fig, out)
+
+
+def plot_speedup(df: pd.DataFrame, out: Path) -> Path:
+    s = speedups(df).loc["static"]
+    threads = list(s.index)
+    fig, (ax_s, ax_e) = plt.subplots(1, 2, figsize=(13, 5), constrained_layout=True)
+
+    draw_ideal(ax_s, s["hi"].max() * 1.3)
+    draw_curve(ax_s, s, SERIES[0], "o", "medido (static)")
+    ax_s.set_ylabel("speedup sobre o serial")
+    ax_s.set_title("Speedup")
+
+    percent = 100 / s.index.to_series()
+    ax_e.axhline(100, color=INK_2, linewidth=1.2, linestyle=(0, (1, 2)), label="ideal (100%)",
+                 zorder=2)
+    draw_curve(ax_e, s, SERIES[0], "o", "medido (static)", percent)
+    ax_e.set_ylim(0, max(110, (s["hi"] * percent).max() * 1.05))
+    ax_e.set_ylabel("eficiência = speedup / threads (%)")
+    ax_e.set_title("Eficiência")
+
+    # Rótulo fora da curva: no speedup, acima nos picos e abaixo no resto; na
+    # eficiência, que só cai, sempre acima.
+    peak = (s["med"] > s["med"].shift(1)) & ~(s["med"] < s["med"].shift(-1))
+    for ax, values, text, above in (
+            (ax_s, s["med"], lambda v: f"{v:.1f}".replace(".", ","), peak),
+            (ax_e, s["med"] * percent, lambda v: f"{v:.0f}%", peak | True)):
+        thread_axis(ax, threads)
+        ax.yaxis.set_major_formatter(FuncFormatter(decimal_comma))
+        for t, v in values.items():
+            ax.annotate(text(v), (t, v), xytext=(14, 7) if above[t] else (8, -15), textcoords="offset points",
+                        ha="center", color=INK, fontsize=9)
+    ax_s.legend(loc="lower right", bbox_to_anchor=(1, 0.08), labelcolor=INK_2)
+    ax_e.legend(loc="lower left", bbox_to_anchor=(0, 0.06), labelcolor=INK_2)
+    fig.suptitle(f"{describe(df[df['bench'] == 'scaling'])}, faixa = quartis", x=0.01, ha="left",
+                 color=INK_2, fontsize=9.5)
+    return save(fig, out)
+
+
+def save(fig: plt.Figure, out: Path) -> Path:
     out.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out, dpi=200)
     plt.close(fig)
@@ -157,12 +297,20 @@ def plot_percolation(csv: Path, out: Path, default_density: float = 0.85,
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("which", choices=["percolation", "all"])
+    ap.add_argument("which", choices=["percolation", "benchmark", "all"])
+    ap.add_argument("--csv", type=Path, default=RESULTS / "benchmark.csv",
+                    help="CSV do benchmark (padrão results/benchmark.csv)")
+    ap.add_argument("--out-dir", type=Path, default=PLOTS)
     args = ap.parse_args()
     setup_style()
 
     if args.which in ("percolation", "all"):
-        print(plot_percolation(RESULTS / "percolation.csv", PLOTS / "percolation.png"))
+        print(plot_percolation(RESULTS / "percolation.csv", args.out_dir / "percolation.png"))
+    if args.which in ("benchmark", "all"):
+        df = pd.read_csv(args.csv)
+        print(plot_sync(df, args.out_dir / "sync.png"))
+        print(plot_schedule(df, args.out_dir / "schedule.png"))
+        print(plot_speedup(df, args.out_dir / "speedup.png"))
     return 0
 
 

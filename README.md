@@ -278,6 +278,89 @@ A matriz de 560 foi validada injetando bugs de propósito. Sem a cláusula `redu
 246 das 560 comparações falham, com o contador perdendo até 38% dos
 incrementos. Esquecendo a última linha, falham 504.
 
+## Desempenho
+
+```sh
+powerprofilesctl set performance      # o script se recusa a medir em outro perfil
+python3 bench/benchmark.py            # ~15 min; grava results/benchmark.csv e benchmark_env.txt
+python3 analysis/plots.py benchmark   # results/plots/{sync,schedule,speedup}.png
+```
+
+**Método.** São 7 medições por configuração e vale a mediana. Cada medição é um
+processo separado, com uma execução de aquecimento descartada, e a ordem das
+273 medições é embaralhada. `OMP_PLACES=cores` e `OMP_PROC_BIND=close` valem
+para todas, inclusive as do serial, que assim fica preso a um P-core. O script
+confere que todas as execuções do mesmo problema dão a mesma grade e o mesmo
+contador.
+
+**Temperatura.** Com 6 threads, a CPU fria do notebook sustenta 3,8 GHz por
+~15 s, chega a 95 °C e cai para 2,3 a 2,6 GHz. Numa primeira rodada, o
+`dynamic` com 6 threads caiu 3 de 7 vezes nessa fase fria e pareceu ter
+speedup de 4,8×; em regime sustentado, ele tem 3,0×. Por isso o script aplica
+60 s de carga antes da primeira medição. Algumas medições isoladas ainda saem
+mais rápidas, por uma causa que não identificamos; a mediana as absorve.
+
+### Custo da sincronização
+
+![tempo por estratégia de sincronização](results/plots/sync.png)
+
+- **O que custa caro é a frequência, não a estratégia em si.** Com `ignitions`
+  há só 1.749 incrementos em 50 gerações, e as sete estratégias empatam dentro
+  do ruído (as medições vão de 17 a 32 ms). Com `trees` são 178 milhões, e a
+  diferença chega a centenas de vezes.
+- **`critical` e `lock` empatam**, porque são a mesma exclusão mútua: ~94 ns
+  por incremento, 158× o tempo do `reduction`. As threads passam quase todo o
+  tempo esperando umas pelas outras.
+- **`atomic` é 6× mais rápido que `critical`**, mas ainda 25× mais lento que
+  `reduction`: não há mutex, mas a linha de cache do contador viaja entre os
+  núcleos a cada incremento.
+- **False sharing custa 3×.** Os arrays com e sem padding executam o mesmo
+  código e não compartilham nenhum dado; só muda a distância entre os
+  contadores na memória.
+- **`reduction` e array com padding são equivalentes**: as faixas de medição se
+  sobrepõem. Nos dois, cada thread soma no seu próprio contador.
+- **Sem desvio, o `reduction` fica 3,6× mais rápido.** A causa provável é a
+  previsão de desvios: ~15% das células não são árvores, espalhadas ao acaso, e
+  o `if (contado)` erra nelas.
+
+### Schedule
+
+![speedup por schedule e número de threads](results/plots/schedule.png)
+
+Todas as curvas usam a mesma base, o tempo do serial (1,69 s).
+
+- **Até 6 threads, só P-cores:** os núcleos são iguais e o `dynamic` é o mais
+  lento, de 4% a 9% atrás do `static`. Ele faz um pedido ao runtime por linha
+  e não há desequilíbrio para corrigir.
+- **Com 8 threads, entram 2 E-cores e o `static` piora**: o speedup cai de 3,2×
+  para 2,6×. Cada thread recebe 1/8 das linhas, e os P-cores terminam antes e
+  esperam os E-cores na barreira. `dynamic` (3,2×) e `guided` (3,1×) dão menos
+  linhas aos núcleos lentos e evitam a queda.
+- **Com 10 threads**, o `dynamic` chega a 3,5×, contra 3,0× do `static`.
+- **Com hyperthreading, o ganho é pequeno**: o melhor resultado, `guided` com 16
+  threads, é 3,6×, contra 3,4× do próprio `guided` com 6.
+
+### Speedup e eficiência
+
+![speedup e eficiência](results/plots/speedup.png)
+
+Com 1 thread, o paralelo leva o mesmo tempo que o serial: o OpenMP não
+acrescenta custo mensurável. Com 6 threads, a eficiência é de 54%, e **quase
+toda a perda vem do clock**, não do algoritmo. Sozinho, um P-core roda a
+4,5 GHz; com mais núcleos ativos, todos dividem o mesmo limite de energia e
+temperatura:
+
+| threads | clock dos P-cores | speedup máximo com esse clock | speedup medido |
+|---|---|---|---|
+| 1 | 4,5 GHz | 1,0 | 1,0 |
+| 2 | 3,9 GHz | 1,7 | 1,7 |
+| 4 | 3,0 GHz | 2,7 | 2,6 |
+| 6 | 2,6 GHz | 3,5 | 3,2 |
+
+O máximo é `threads × clock / 4,5`. O clock foi medido à parte, com `static` em
+regime sustentado, lendo `scaling_cur_freq` a cada 50 ms. Descontada a queda do
+clock, o paralelismo aproveita 93% do possível com 6 threads.
+
 ## Decisões de implementação
 
 - **Grade contígua com borda.** Um único `std::vector<uint8_t>` de
@@ -328,7 +411,7 @@ src/        cell.hpp (estados + regra), rng.hpp (hash), kernel.hpp (atualiza uma
 tests/      test_serial.cpp: regra, RNG, frente de fogo analítica, conservação, determinismo,
             viés direcional do in-place
             test_parallel.cpp: paralelo == serial (threads x schedules x contadores x grades)
-bench/      percolation_sweep.py
+bench/      percolation_sweep.py, benchmark.py
 analysis/   plots.py
 scripts/    make_gif.py
 results/    CSVs, gráficos e GIFs versionados
@@ -340,4 +423,4 @@ results/    CSVs, gráficos e GIFs versionados
 - [x] (b) paralelo com double buffer + teste de correção (paralelo == serial)
 - [x] (c) variantes de contador e de update + demonstração da condição de corrida
 - [x] (d) variantes de schedule
-- [ ] (e) benchmark + gráficos de desempenho
+- [x] (e) benchmark + gráficos de desempenho
