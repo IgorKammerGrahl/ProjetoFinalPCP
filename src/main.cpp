@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include "config.hpp"
+#include "demo.hpp"
 #include "grid.hpp"
 #include "runner.hpp"
 
@@ -71,6 +72,14 @@ int main(int argc, char** argv) {
     if (cfg.help) {
         std::cout << usage();
         return 0;
+    }
+    if (cfg.demo_race > 0) {
+        try {
+            return run_demo_race(cfg);
+        } catch (const std::exception& e) {
+            std::cerr << "erro: " << e.what() << '\n';
+            return 1;
+        }
     }
 
     try {

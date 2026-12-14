@@ -178,6 +178,42 @@ void test_until_extinct() {
     CHECK(any_burning(run_simulation(c, initial, false).final_grid));
 }
 
+// In-place serial: determinístico, mas com VIÉS DIRECIONAL. A grade é varrida
+// de cima para baixo e da esquerda para a direita; quando uma célula é lida
+// como vizinha, as de cima e da esquerda já estão na geração nova. Uma árvore
+// que acabou de pegar fogo acende a de baixo e a da direita NA MESMA geração,
+// e o fogo atravessa a grade inteira para baixo num único passo, enquanto
+// para cima continua andando uma célula por geração.
+void test_inplace_directional_bias() {
+    Config c = small_config(37, 23, 1.0, 1.0);  // floresta cheia, p = 1: sem acaso
+    c.steps = 1;
+    const Grid initial = make_initial_grid(c);  // quadrado de ignição nas linhas 7..14
+
+    const RunResult dbl = run_simulation(c, initial, false);
+    c.update = Update::InPlace;
+    const RunResult inp = run_simulation(c, initial, false);
+    CHECK(checksum(run_simulation(c, initial, false).final_grid) == checksum(inp.final_grid));
+
+    auto row_has = [](const Grid& g, int y, std::uint8_t state) {
+        for (int x = 0; x < g.width; ++x) {
+            if (g.at(x, y) == state) return true;
+        }
+        return false;
+    };
+    const int last = c.height - 1;
+
+    // Double buffering: exatamente a frente de distância 1 (4 lados x 8 células).
+    CHECK(dbl.count_total == 32);
+    CHECK(!row_has(dbl.final_grid, last, BURNING));
+
+    // In-place: muito mais ignições numa só geração, o fogo chega à última
+    // linha (8 linhas abaixo do quadrado), mas não à primeira (7 acima).
+    CHECK(inp.count_total > 4 * dbl.count_total);
+    CHECK(row_has(inp.final_grid, last, BURNING));
+    CHECK(!row_has(inp.final_grid, 0, BURNING) && !row_has(inp.final_grid, 0, BURNT));
+    CHECK(checksum(inp.final_grid) != checksum(dbl.final_grid));
+}
+
 }  // namespace
 
 int main() {
@@ -188,6 +224,7 @@ int main() {
     test_count_trees();
     test_no_spread();
     test_until_extinct();
+    test_inplace_directional_bias();
 
     if (g_failures != 0) {
         std::fprintf(stderr, "%d verificação(ões) falharam\n", g_failures);

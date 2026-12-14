@@ -19,6 +19,19 @@ template <CountTarget Target>
     }
 }
 
+// ---------------------------------------------------------------------------
+// Emissores: o que o kernel faz quando uma célula deve ser contada.
+//
+// Estrutura UNIFORME: o kernel faz `if (contado) emit();` para todas as
+// estratégias. Assim, a diferença de tempo entre duas estratégias é só o custo
+// do que cada `emit()` faz (sincronização), e não da forma do laço.
+//
+// A exceção proposital é BranchlessCounter (variante `reduction-branchless`),
+// que recebe o bool e soma 0 ou 1, sem desvio. Só um acumulador PRIVADO pode
+// fazer isso: somar 0 num contador compartilhado protegido custaria uma
+// sincronização por célula, contada ou não.
+// ---------------------------------------------------------------------------
+
 // Contador privado de quem chama o kernel (versão serial e variante
 // `reduction`). Como é passado e devolvido POR VALOR, dentro do kernel ele é
 // uma variável local: o compilador o mantém num registrador durante a linha.
@@ -26,6 +39,15 @@ struct LocalCounter {
     std::int64_t n = 0;
     void operator()() { ++n; }
 };
+
+// Contador privado sem desvio: n += contado.
+struct BranchlessCounter {
+    std::int64_t n = 0;
+    void add(bool counted) { n += counted; }
+};
+
+template <class E>
+concept BranchlessEmitter = requires(E e, bool b) { e.add(b); };
 
 // Atualiza a linha `y` (0..H-1) de uma geração: lê de `src`, escreve em `dst`.
 //
@@ -70,7 +92,13 @@ template <CountTarget Target, class Rng, class Emit>
             return rng.roll(step, logical_base + static_cast<std::uint32_t>(x));
         });
         dst[i] = next;
-        if (is_counted<Target>(self, next)) emit();
+
+        const bool counted = is_counted<Target>(self, next);
+        if constexpr (BranchlessEmitter<Emit>) {
+            emit.add(counted);  // soma 0 ou 1: nenhum desvio
+        } else if (counted) {
+            emit();  // estrutura uniforme: um desvio por célula
+        }
     }
     return emit;
 }

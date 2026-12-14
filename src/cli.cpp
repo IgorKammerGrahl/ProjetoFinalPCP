@@ -49,6 +49,7 @@ void validate(const Config& c) {
     if (c.reps < 1) fail("--reps deve ser >= 1");
     if (c.frames_every < 0) fail("--frames-every deve ser >= 0");
     if (c.chunk < 0) fail("--chunk deve ser >= 0 (0 = padrão do schedule)");
+    if (c.demo_race < 0) fail("--demo-race deve ser >= 1");
 }
 
 }  // namespace
@@ -83,6 +84,7 @@ Config parse_args(int argc, char** argv) {
         else if (opt == "--frames-every") cfg.frames_every = parse_number<int>(opt, value());
         else if (opt == "--frames-dir") cfg.frames_dir = std::string(value());
         else if (opt == "--csv-header") cfg.csv_header = true;
+        else if (opt == "--demo-race") cfg.demo_race = parse_number<int>(opt, value());
         else fail("opção desconhecida: " + std::string(opt));
     }
     validate(cfg);
@@ -103,10 +105,12 @@ Execução
   --steps N               número fixo de gerações (padrão 500)
   --until-extinct         roda até o fogo apagar (ignora --steps)
   --impl serial|omp       implementação (padrão omp; threads via OMP_NUM_THREADS)
-  --update double         double buffering
+  --update double|inplace double buffering (correto) ou mesma grade (com bug)
   --rng hash              RNG baseado em contador: hash(seed, geração, célula)
   --count ignitions|trees o que o contador conta dentro do laço (padrão ignitions)
-  --counter reduction     sincronização do contador (só omp)
+  --counter K             sincronização do contador (só omp; padrão reduction):
+                          none | critical | lock | atomic | reduction |
+                          reduction-branchless | padded | unpadded
   --schedule static|dynamic|guided
                           distribuição das linhas entre threads (só omp; padrão static)
   --chunk N               linhas por bloco; 0 = padrão do schedule (padrão 0)
@@ -117,6 +121,11 @@ Medição e saída
   --csv-header            imprime o cabeçalho do CSV antes das linhas
   --frames-every K        grava um frame PPM a cada K gerações (só na 1ª repetição)
   --frames-dir DIR        pasta dos frames (padrão ./frames)
+
+Demonstração
+  --demo-race N           roda N vezes com --counter none e N vezes com --update
+                          inplace e mostra esperado x obtido (usa as demais opções;
+                          sugestão: --size 1024 --steps 100 --count trees)
 )";
 }
 

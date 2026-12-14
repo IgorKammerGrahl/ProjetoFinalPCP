@@ -38,7 +38,7 @@ add_library(fire_omp STATIC
 )
 target_link_libraries(fire_omp PUBLIC fire_core OpenMP::OpenMP_CXX)
 
-add_executable(firesim src/main.cpp)
+add_executable(firesim src/main.cpp src/demo.cpp)
 target_link_libraries(firesim PRIVATE fire_omp)
 
 enable_testing()

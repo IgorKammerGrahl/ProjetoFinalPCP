@@ -15,11 +15,24 @@ namespace fire {
 // ---------------------------------------------------------------------------
 
 enum class Impl { Serial, Omp };
-enum class Update { Double };
+
+// Double: lê da geração atual (imutável) e escreve na próxima, depois troca.
+// InPlace: lê e escreve na MESMA grade (variante com bug, para demonstração).
+enum class Update { Double, InPlace };
+
 enum class RngKind { Hash };
 
-// Estratégia de sincronização do contador compartilhado (versão paralela).
-enum class CounterKind { Reduction };
+// Estratégia de sincronização do contador (versão paralela). Ver sim_omp.cpp.
+enum class CounterKind {
+    None,                 // ++ num contador compartilhado, sem proteção (corrida proposital)
+    Critical,             // #pragma omp critical
+    Lock,                 // omp_lock_t
+    Atomic,               // #pragma omp atomic
+    Reduction,            // reduction(+:) com a estrutura uniforme if (contado) ++n
+    ReductionBranchless,  // reduction(+:) com n += contado (sem desvio)
+    Padded,               // um contador por thread, cada um na sua linha de cache
+    Unpadded,             // um contador por thread, vizinhos na mesma linha (false sharing)
+};
 
 // Política de distribuição das linhas entre as threads (schedule do OpenMP).
 enum class Schedule { Static, Dynamic, Guided };
@@ -38,9 +51,21 @@ inline constexpr NameTable<Impl, 2> kImplNames{{
     {"serial", Impl::Serial},
     {"omp", Impl::Omp},
 }};
-inline constexpr NameTable<Update, 1> kUpdateNames{{{"double", Update::Double}}};
+inline constexpr NameTable<Update, 2> kUpdateNames{{
+    {"double", Update::Double},
+    {"inplace", Update::InPlace},
+}};
 inline constexpr NameTable<RngKind, 1> kRngNames{{{"hash", RngKind::Hash}}};
-inline constexpr NameTable<CounterKind, 1> kCounterNames{{{"reduction", CounterKind::Reduction}}};
+inline constexpr NameTable<CounterKind, 8> kCounterNames{{
+    {"none", CounterKind::None},
+    {"critical", CounterKind::Critical},
+    {"lock", CounterKind::Lock},
+    {"atomic", CounterKind::Atomic},
+    {"reduction", CounterKind::Reduction},
+    {"reduction-branchless", CounterKind::ReductionBranchless},
+    {"padded", CounterKind::Padded},
+    {"unpadded", CounterKind::Unpadded},
+}};
 inline constexpr NameTable<Schedule, 3> kScheduleNames{{
     {"static", Schedule::Static},
     {"dynamic", Schedule::Dynamic},
@@ -95,6 +120,7 @@ struct Config {
     std::string frames_dir = "frames";
     bool csv_header = false;
     bool help = false;
+    int demo_race = 0;  // > 0: modo demonstração da condição de corrida, com N execuções
 };
 
 // Lança std::runtime_error com mensagem legível em caso de argumento inválido.

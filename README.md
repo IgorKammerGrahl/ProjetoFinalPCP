@@ -72,6 +72,7 @@ ctest --test-dir build --output-on-failure
 OMP_NUM_THREADS=6 OMP_PLACES=cores OMP_PROC_BIND=close ./build/firesim --schedule dynamic --chunk 16
 ./build/firesim --impl serial --size 2048 --steps 200 --reps 5
 ./build/firesim --impl serial --size 512 --until-extinct --reps 1 --no-warmup
+OMP_NUM_THREADS=8 ./build/firesim --demo-race 5 --size 1024 --steps 100 --count trees   # condições de corrida
 ./build/firesim --help
 ```
 
@@ -85,14 +86,15 @@ registra o tamanho real da equipe.
 | `--steps N` | número fixo de gerações (padrão 500), para que o trabalho seja comparável |
 | `--until-extinct` | roda até o fogo apagar (usado na varredura de percolação) |
 | `--impl serial\|omp` | implementação (padrão `omp`) |
-| `--update double` | double buffering |
+| `--update double\|inplace` | double buffering (correto) ou leitura e escrita na mesma grade (com bug, para demonstração) |
 | `--rng hash` | RNG baseado em contador |
 | `--count ignitions\|trees` | evento contado dentro do laço |
-| `--counter reduction` | sincronização do contador (só `omp`) |
+| `--counter K` | sincronização do contador (só `omp`): `none`, `critical`, `lock`, `atomic`, `reduction` (padrão), `reduction-branchless`, `padded`, `unpadded` |
 | `--schedule static\|dynamic\|guided`, `--chunk N` | distribuição das linhas entre threads (só `omp`); `--chunk 0` = padrão do schedule |
 | `--reps N`, `--no-warmup` | repetições medidas; por padrão há 1 execução de aquecimento descartada |
 | `--frames-every K`, `--frames-dir D` | grava um frame PPM a cada K gerações |
 | `--csv-header` | imprime o cabeçalho do CSV |
+| `--demo-race N` | demonstração das condições de corrida, com N execuções de cada |
 
 ### Saída
 
@@ -126,6 +128,9 @@ Os frames são PPM binários (P6) já coloridos: `EMPTY` marrom, `TREE` verde,
 frame de 4096² tem 50 MB. O script reduz frames grandes para no máximo
 `--size` pixels.
 
+Os GIFs da variante in-place usam `--update inplace --frames-every 1`, com
+`--impl serial` ou com 8 threads, e `--fps 4`.
+
 ## Varredura de percolação
 
 ```sh
@@ -151,15 +156,83 @@ Com double buffering, a grade não precisa de nenhuma sincronização:
    implícita** no fim do `parallel for` garante que todas as linhas foram
    escritas antes do `swap`.
 
-A única variável escrita por todas as threads é o contador. Nesta etapa ele
-usa `reduction(+ : count)`: cada thread soma numa cópia privada, e o runtime
-combina as cópias no fim.
+A única variável escrita por todas as threads é o contador.
+
+### Estratégias do contador
+
+Em todas as estratégias o incremento acontece **dentro do laço**, uma vez por
+célula contada, com a mesma estrutura: `if (contado) emit();`. Assim, a
+diferença de tempo entre duas delas vem só do que `emit()` faz.
+
+| `--counter` | onde o contador mora | como é protegido |
+|---|---|---|
+| `none` | uma variável compartilhada | **não é**: condição de corrida proposital |
+| `critical` | uma variável compartilhada | `#pragma omp critical`: uma thread por vez no bloco |
+| `lock` | uma variável compartilhada | a mesma exclusão mútua, explícita, com `omp_lock_t` |
+| `atomic` | uma variável compartilhada | `#pragma omp atomic`: uma instrução atômica do processador |
+| `reduction` | cópia privada por thread | não precisa; o runtime soma as cópias no fim |
+| `unpadded` | array com uma posição por thread | não precisa, mas há **false sharing**: 8 contadores na mesma linha de cache |
+| `padded` | array com uma posição por thread | não precisa; `alignas(64)` dá uma linha de cache a cada contador |
+
+`reduction-branchless` é a exceção proposital à estrutura uniforme: faz
+`n += contado`, sem desvio. Isso só é possível com um acumulador privado,
+porque somar 0 num contador compartilhado custaria uma sincronização por
+célula.
+
+### Condição de corrida
+
+`--demo-race N` mostra duas corridas diferentes. Saída resumida com 8 threads,
+`--size 1024 --steps 100 --count trees`:
+
+**1. Contador sem proteção** (`--counter none`). `++` é ler, somar e escrever;
+quando duas threads leem o mesmo valor, um incremento se perde.
+
+```
+esperado (calculado com reduction): 88842597
+
+execução          obtido        perdidos     perda   grade
+1                11607570        77235027   86.935%   idêntica
+2                11537074        77305523   87.014%   idêntica
+3                11351008        77491589   87.223%   idêntica
+```
+
+A grade continua idêntica à correta, porque só o contador é compartilhado.
+
+**2. Grade atualizada in-place** (`--update inplace`). Sem o segundo buffer,
+há dois problemas distintos:
+
+- **Viés direcional, mesmo no serial.** A varredura vai de cima para baixo e da
+  esquerda para a direita, então as células de cima e da esquerda já estão na
+  geração nova quando são lidas como vizinhas. O fogo pode avançar
+  muitas células para baixo e para a direita numa única geração. O resultado é
+  determinístico, mas errado.
+- **Corrida, no paralelo.** Uma thread lê as linhas vizinhas enquanto outra
+  escreve nelas, e o resultado muda a cada execução:
+
+```
+execução           checksum        contador
+1           1de82c98a204a1e1        88986362
+2           4db19b8ca3f678c5        88999115
+3           a0b695b651ce084d        89061376
+```
+
+| in-place serial | in-place com 8 threads |
+|---|---|
+| ![in-place serial](results/fire_512_inplace_serial.gif) | ![in-place com 8 threads](results/fire_512_inplace_omp8.gif) |
+
+A parte 2 usa sempre `static,1`, que entrega linhas vizinhas a threads
+diferentes. Com o `static` padrão, as threads só disputam as linhas de
+fronteira entre os blocos, e em execuções curtas como essa os checksums saíram
+todos iguais. **Uma corrida que não aparece no teste continua sendo uma
+corrida.**
 
 ### Teste de correção
 
-`tests/test_parallel.cpp` compara o paralelo com o serial em **560
+`tests/test_parallel.cpp` compara o paralelo com o serial em **1312
 combinações**, exigindo o mesmo checksum da grade final, o mesmo contador e o
-mesmo número de gerações:
+mesmo número de gerações.
+
+**Threads × schedules, com `reduction`** (560 combinações):
 
 - threads: 1, 2, 3, 4, 7, N e 2N, em que N é o número de CPUs;
 - 8 schedules: `static` com chunk padrão, 1 e 7; `dynamic` com padrão, 3 e
@@ -168,7 +241,13 @@ mesmo número de gerações:
   única e uma de célula única;
 - os dois modos de contagem.
 
-O teste foi validado injetando bugs de propósito. Sem a cláusula `reduction`,
+**Estratégias de contador** (672): todas, menos `none`, com 1, 3, N e 2N
+threads e 4 schedules, em 3 grades menores.
+
+**In-place com 1 thread** (80): tem que ser igual ao in-place serial. Com mais
+threads não há resultado certo para comparar.
+
+A matriz de 560 foi validada injetando bugs de propósito. Sem a cláusula `reduction`,
 246 das 560 comparações falham, com o contador perdendo até 38% dos
 incrementos. Esquecendo a última linha, falham 504.
 
@@ -179,7 +258,7 @@ incrementos. Esquecendo a última linha, falham 504.
   escrita, então o laço interno lê os 4 vizinhos sem nenhum teste de limite.
 - **Double buffering.** Cada geração lê só da grade atual, tratada como
   imutável, e escreve só na próxima; depois as duas são trocadas com
-  `std::swap`, que troca ponteiros em O(1). É isso que vai permitir paralelizar
+  `std::swap`, que troca ponteiros em O(1). É isso que permite paralelizar
   sem nenhuma sincronização na grade.
 - **Regra de transição pura e compartilhada** (`src/cell.hpp`). A mesma função
   é usada no serial e em todas as variantes paralelas, e o mesmo kernel de
@@ -218,9 +297,10 @@ incrementos. Esquecendo a última linha, falham 504.
 ```
 src/        cell.hpp (estados + regra), rng.hpp (hash), kernel.hpp (atualiza uma linha),
             grid.*, sim_serial.*, sim_omp.* (OpenMP), runner.* (laço de gerações + cronômetro),
-            cli.cpp, main.cpp
-tests/      test_serial.cpp: regra, RNG, frente de fogo analítica, conservação, determinismo
-            test_parallel.cpp: paralelo == serial (threads x schedules x grades)
+            demo.* (--demo-race), cli.cpp, main.cpp
+tests/      test_serial.cpp: regra, RNG, frente de fogo analítica, conservação, determinismo,
+            viés direcional do in-place
+            test_parallel.cpp: paralelo == serial (threads x schedules x contadores x grades)
 bench/      percolation_sweep.py
 analysis/   plots.py
 scripts/    make_gif.py
@@ -231,6 +311,6 @@ results/    CSVs, gráficos e GIFs versionados
 
 - [x] (a) serial + visualização + GIF + varredura de percolação
 - [x] (b) paralelo com double buffer + teste de correção (paralelo == serial)
-- [ ] (c) variantes de contador e de update + demonstração da condição de corrida
-- [ ] (d) variantes de schedule e de RNG
+- [x] (c) variantes de contador e de update + demonstração da condição de corrida
+- [ ] (d) variantes de schedule
 - [ ] (e) benchmark + gráficos de desempenho
