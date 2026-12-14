@@ -226,6 +226,33 @@ fronteira entre os blocos, e em execuções curtas como essa os checksums saíra
 todos iguais. **Uma corrida que não aparece no teste continua sendo uma
 corrida.**
 
+### Schedules
+
+O `schedule` decide qual thread processa quais linhas. Ele nunca muda o
+resultado, só o tempo.
+
+| `--schedule` | com `--chunk 0` (padrão) | custo e benefício |
+|---|---|---|
+| `static` | um bloco contíguo de linhas por thread, decidido antes do laço | custo quase zero; não corrige desequilíbrio |
+| `dynamic` | 1 linha por vez, para a thread que ficar livre | equilibra a carga; uma operação atômica do runtime por bloco de linhas |
+| `guided` | blocos grandes no começo, que diminuem até 1 linha | equilibra com menos pedidos ao runtime que o `dynamic` |
+
+O trabalho por linha é quase uniforme: toda célula é lida e escrita, e o
+sorteio extra só acontece na frente do fogo. Numa CPU com núcleos iguais, isso
+favoreceria o `static`. A CPU dos testes (i7-13620H) é **híbrida**, e o
+desequilíbrio vem dos núcleos, não dos dados. Com `OMP_PLACES=cores` e
+`OMP_PROC_BIND=close`, as threads ocupam os núcleos nesta ordem (conferido com
+`OMP_DISPLAY_AFFINITY=true`):
+
+| threads | onde rodam |
+|---|---|
+| 1 a 6 | uma em cada P-core (até 4,9 GHz) |
+| 7 a 10 | uma em cada E-core (até 3,6 GHz) |
+| 11 a 16 | a segunda thread de cada P-core (hyperthreading) |
+
+A partir de 7 threads, o `static` dá a mesma quantidade de linhas a núcleos de
+velocidades diferentes, e a barreira no fim da geração espera o mais lento.
+
 ### Teste de correção
 
 `tests/test_parallel.cpp` compara o paralelo com o serial em **1312
@@ -312,5 +339,5 @@ results/    CSVs, gráficos e GIFs versionados
 - [x] (a) serial + visualização + GIF + varredura de percolação
 - [x] (b) paralelo com double buffer + teste de correção (paralelo == serial)
 - [x] (c) variantes de contador e de update + demonstração da condição de corrida
-- [ ] (d) variantes de schedule
+- [x] (d) variantes de schedule
 - [ ] (e) benchmark + gráficos de desempenho
