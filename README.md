@@ -290,6 +290,7 @@ powerprofilesctl set performance      # o script se recusa a medir em outro perf
 python3 bench/benchmark.py            # ~15 min; grava results/benchmark.csv e benchmark_env.txt
 python3 analysis/plots.py benchmark   # results/plots/{sync,schedule,speedup}.png
 python3 bench/measure_clock.py        # ~4 min, precisa do perf; grava results/clock.csv
+python3 analysis/outliers.py          # medições rápidas isoladas do benchmark.csv
 ```
 
 **Método.** São 7 medições por configuração e vale a mediana. Cada medição é um
@@ -303,10 +304,28 @@ contador.
 ~15 s, chega a 95 °C e cai para 2,3 a 2,6 GHz. Numa primeira rodada, o
 `dynamic` com 6 threads caiu 3 de 7 vezes nessa fase fria e pareceu ter
 speedup de 4,8×; em regime sustentado, ele tem 3,0×. Por isso o script aplica
-60 s de carga antes da primeira medição. Algumas medições isoladas ainda saem
-mais rápidas, por uma causa que não identificamos; a mediana as absorve. São
-elas as barras de erro longas para cima nos gráficos de schedule e speedup, que
-vão do mínimo ao máximo das 7 medições.
+60 s de carga antes da primeira medição.
+
+**Medições rápidas isoladas.** Mesmo assim, algumas medições saem bem mais
+rápidas que as outras da mesma configuração. A mediana as absorve, e são elas as
+barras de erro longas para cima nos gráficos de schedule e speedup, que vão do
+mínimo ao máximo das 7 medições. Nesses gráficos, com 4 threads ou mais, 10 das
+126 medições ficaram abaixo de 0,9× a mediana da sua configuração. Elas se
+concentram depois das execuções de 1 thread (`analysis/outliers.py`):
+
+| posição na rodada | rápidas | normais |
+|---|---|---|
+| logo depois de uma execução de 1 thread | 8 de 10 | 1 de 116 |
+| até 2 posições depois | 10 de 10 | 13 de 116 |
+
+*Hipótese, ainda não confirmada:* o orçamento de potência do turbo. A CPU pode
+passar do limite sustentado (PL1) e ir até o limite de curta duração (PL2)
+enquanto a média recente de consumo estiver baixa. Uma execução de 1 thread
+consome pouco e devolveria essa folga para a medição seguinte. Falta medir a
+potência (RAPL) para confirmar: a ordem das medições, sozinha, não separa esse
+efeito do simples resfriamento da CPU. No grupo da sincronização a relação é
+mais fraca, 10 de 20 rápidas contra 9 de 78 normais até 2 posições depois; 17
+dessas 20 duram menos de 0,1 s, em que o ruído pesa mais.
 
 ### Custo da sincronização
 
@@ -445,7 +464,7 @@ tests/      test_serial.cpp: regra, RNG, frente de fogo analítica, conservaçã
             viés direcional do in-place
             test_parallel.cpp: paralelo == serial (threads x schedules x contadores x grades)
 bench/      percolation_sweep.py, benchmark.py, measure_clock.py
-analysis/   plots.py
+analysis/   plots.py, outliers.py
 scripts/    make_gif.py
 results/    CSVs, gráficos e GIFs versionados
 ```
